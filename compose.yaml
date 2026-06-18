@@ -14,6 +14,20 @@ services:
     networks:
       # devcontainerと同じネットワークで起動
       - devcontainer-nw
+
+  db:
+    container_name: web-tutorial-v2-db-${HOST_USER}
+    # PostgreSQL 18 の Alpine Linux ベース公式イメージ (軽量で起動が速い)
+    image: postgres:18-alpine
+    # PostgreSQL 公式イメージは初回起動時にこれらを読んで、 ユーザー / DB 作成を自動で行う
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app_pass
+      POSTGRES_DB: app
+    networks:
+      # backend と同じ Docker ネットワークに参加させる -> コンテナ間でコンテナ名で通信できる
+      - devcontainer-nw
+
 networks:
   devcontainer-nw:
     external: true
