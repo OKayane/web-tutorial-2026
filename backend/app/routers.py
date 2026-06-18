@@ -1,3 +1,4 @@
+import structlog
 from app import auth
 from app.config import env
 from app.model import Item, Role, RoleType, User  # <- RoleType, Item を追加
@@ -26,6 +27,9 @@ from fastapi import (
 )
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+
+logger = structlog.get_logger()
+
 
 router = APIRouter()
 
@@ -82,6 +86,9 @@ def create_user(
     # id, created, updated など、DB側で自動的に決まる値がモデルインスタンスに反映される
     session.refresh(user)
     # response_model=UserRead により、 SQLAlchemy のモデルを return しても FastAPI が UserRead に変換して返す
+
+    # ビジネスイベントのログ
+    logger.info("user_created", user_id=user.id, username=user.username)
     return user
 
 
@@ -324,3 +331,8 @@ def delete_item(
     check_resource_ownership(owner_id=item.user_id, current_user=current_user)
     session.delete(item)
     session.commit()
+
+
+@router.get("/test-error")
+def test_error():
+    raise RuntimeError("This is a test error")

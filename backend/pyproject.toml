@@ -10,6 +10,7 @@ dependencies = [
     "pydantic-settings~=2.14.0",
     "pyjwt~=2.12.1",
     "sqlalchemy~=2.0.49",
+    "structlog~=25.5.0",
 ]
 
 [dependency-groups]
