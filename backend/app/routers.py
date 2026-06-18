@@ -1,8 +1,29 @@
 from app import auth
-from app.model import Role, User
-from app.schemas import UserCreate, UserRead, UserUpdate
+from app.config import env
+from app.model import Item, Role, RoleType, User  # <- RoleType, Item を追加
+from app.permissions import (  # <- check_resource_ownership, has_role を追加
+    PermissionType,
+    check_resource_ownership,
+    has_role,
+    require_permissions,
+)
+from app.schemas import (  # <- ItemCreate, ItemRead, ItemUpdate を追加
+    ItemCreate,
+    ItemRead,
+    ItemUpdate,
+    UserCreate,
+    UserLogin,  # UserLogin を追加
+    UserRead,
+    UserUpdate,
+)
 from app.session import get_session
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Response,  # Responseを追加
+    status,
+)
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -21,6 +42,7 @@ def create_user(
     # リクエストのたびに get_session() が呼ばれて セッションが渡され、 レスポンス返却後に自動でクローズされる。
     # I/Oと密結合するインスタンスは関数の外でnewして引数で渡すのがベストプラクティス。(動作確認やテストがしやすくなる)
     session: Session = Depends(get_session),
+    _: User = Depends(require_permissions([PermissionType.USER_CREATE])),
 ) -> User:
     # ユーザー名の重複チェック (Chapter 3 で学んだ SQLAlchemy 2.x の SELECT 構文)
     # session.execute(...): クエリの実行。実行結果を返す。
@@ -67,6 +89,7 @@ def create_user(
 def read_user(
     user_id: int,
     session: Session = Depends(get_session),
+    _: User = Depends(require_permissions([PermissionType.USER_READ])),
 ) -> User:
     user = session.execute(select(User).where(User.id == user_id)).scalar_one_or_none()
     if user is None:
@@ -83,6 +106,7 @@ def read_users(
     skip: int = 0,
     limit: int = 100,
     session: Session = Depends(get_session),
+    _: User = Depends(require_permissions([PermissionType.USER_READ])),
 ) -> list[User]:
     users = (
         session.execute(
@@ -100,6 +124,7 @@ def update_user(
     user_id: int,
     data: "UserUpdate",
     session: Session = Depends(get_session),
+    _: User = Depends(require_permissions([PermissionType.USER_UPDATE])),
 ) -> User:
     user = session.execute(select(User).where(User.id == user_id)).scalar_one_or_none()
     if user is None:
@@ -139,6 +164,7 @@ def update_user(
 def delete_user(
     user_id: int,
     session: Session = Depends(get_session),
+    _: User = Depends(require_permissions([PermissionType.USER_DELETE])),
 ) -> None:  # None: レスポンスボディが無いので戻り値も None
     user = session.execute(select(User).where(User.id == user_id)).scalar_one_or_none()
     if user is None:
@@ -148,4 +174,153 @@ def delete_user(
         )
     # User モデルの cascade="all, delete-orphan" 設定により、 紐づく Items も自動削除される
     session.delete(user)
+    session.commit()
+
+
+@router.post("/login")
+def login(
+    response: Response,
+    data: UserLogin,
+    session: Session = Depends(get_session),
+):
+    """ユーザー名とパスワードでログインし、JWT トークンを発行する"""
+    user = session.execute(
+        select(User).where(User.username == data.username)
+    ).scalar_one_or_none()
+
+    if user is None or not auth.verify_password(data.password, user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect username or password",
+        )
+
+    # JWT を生成
+    token = auth.create_access_token(user.username)
+
+    # Cookie にトークンをセット (ブラウザ用)。
+    response.set_cookie(
+        key="access_token",
+        value=token,
+        httponly=True,  # JS の document.cookie からアクセス不可 (XSS 対策)
+        samesite="lax",  # 異なるサイトからの POST では Cookie を送らない (CSRF 対策)
+        secure=env.cookie_secure,  # 開発環境(HTTP)では False、 本番(HTTPS)では True
+        max_age=env.token_expire_minutes
+        * 60,  # Cookie 有効期限 (秒)。 JWT 自体の exp と揃える
+    )
+
+    # レスポンスボディでもトークンを返す。 (Authorization: Bearer で送りたい場面があるため)
+    return {"access_token": token, "token_type": "bearer"}
+
+
+@router.post("/logout")
+def logout(response: Response):
+    """Cookie を削除してログアウトする"""
+    response.delete_cookie(key="access_token")
+    return {"detail": "Logged out"}
+
+
+@router.get("/me", response_model=UserRead)
+def read_me(
+    # Depends(auth.get_current_user) : 認証済みユーザーを取得し、 UserRead 形式で返す。
+    current_user: User = Depends(auth.get_current_user),
+) -> User:
+    """ログイン中のユーザー自身の情報を返す"""
+    return current_user
+
+
+# 所有者チェック不要 (作成するのは必ず自分のアイテム)
+@router.post("/items/", response_model=ItemRead, status_code=status.HTTP_201_CREATED)
+def create_item(
+    data: ItemCreate,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(require_permissions([PermissionType.ITEM_CREATE])),
+) -> Item:
+    """ログインユーザーのアイテムを作成する"""
+    item = Item(title=data.title, content=data.content)
+    current_user.items.append(item)
+    session.add(current_user)
+    session.commit()
+    session.refresh(item)
+    return item
+
+
+@router.get("/items/", response_model=list[ItemRead])
+def read_items(
+    skip: int = 0,
+    limit: int = 100,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(require_permissions([PermissionType.ITEM_READ])),
+) -> list[Item]:
+    """ログインユーザーのアイテム一覧を取得する。
+    SYSTEM_ADMIN は全ユーザーのアイテムを取得できる。
+    """
+    # SYSTEM_ADMIN なら全件、 一般ユーザーは自分のアイテムだけ WHERE 絞り込み
+    query = select(Item)
+    if not has_role(current_user, RoleType.SYSTEM_ADMIN):
+        # 一般ユーザーは自分のアイテムのみ
+        query = query.where(Item.user_id == current_user.id)
+    items = (
+        session.execute(query.offset(skip).limit(limit).order_by(Item.id))
+        .scalars()
+        .all()
+    )
+    return list(items)
+
+
+@router.get("/items/{item_id}", response_model=ItemRead)
+def read_item(
+    item_id: int,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(require_permissions([PermissionType.ITEM_READ])),
+) -> Item:
+    """アイテムを取得する。自分のアイテムか SYSTEM_ADMIN のみ"""
+    item = session.execute(select(Item).where(Item.id == item_id)).scalar_one_or_none()
+    if item is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Item not found"
+        )
+    check_resource_ownership(owner_id=item.user_id, current_user=current_user)
+    return item
+
+
+@router.patch("/items/{item_id}", response_model=ItemRead)
+def update_item(
+    item_id: int,
+    data: ItemUpdate,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(require_permissions([PermissionType.ITEM_UPDATE])),
+) -> Item:
+    """アイテムを更新する。自分のアイテムか SYSTEM_ADMIN のみ"""
+    item = session.execute(select(Item).where(Item.id == item_id)).scalar_one_or_none()
+    if item is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Item not found"
+        )
+    check_resource_ownership(owner_id=item.user_id, current_user=current_user)
+
+    if data.title is not None:
+        item.title = data.title
+    if data.content is not None:
+        item.content = data.content
+    session.add(item)
+    session.commit()
+    session.refresh(item)
+    return item
+
+
+@router.delete("/items/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_item(
+    item_id: int,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(require_permissions([PermissionType.ITEM_DELETE])),
+) -> None:
+    """アイテムを削除する。自分のアイテムか SYSTEM_ADMIN のみ"""
+    item = session.execute(select(Item).where(Item.id == item_id)).scalar_one_or_none()
+    if item is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Item not found"
+        )
+    # permissions.py に定義したヘルパーで所有者チェック。 ロジックが 1 箇所に集約されている
+    check_resource_ownership(owner_id=item.user_id, current_user=current_user)
+    session.delete(item)
     session.commit()

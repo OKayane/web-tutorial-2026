@@ -51,3 +51,35 @@ class UserRead(UserBase):
     # from_attributes=True で SQLAlchemy のモデルから直接 Pydantic モデルに変換できるようにする
     # UserRead.model_validate(user_orm_instance) のような使い方
     model_config = ConfigDict(from_attributes=True)
+
+
+class UserLogin(BaseModel):
+    """POST /api/v1/login のリクエストボディ"""
+
+    username: str
+    password: str
+
+
+class ItemCreate(BaseModel):
+    """POST /api/v1/items/ のリクエストボディ"""
+
+    title: str
+    content: str
+
+
+class ItemUpdate(BaseModel):
+    """PATCH /api/v1/items/{item_id} のリクエストボディ"""
+
+    title: str | None = None
+    content: str | None = None
+
+
+class ItemRead(BaseModel):
+    """GET レスポンスとして返す Item"""
+
+    id: int
+    user_id: int
+    title: str
+    content: str
+
+    model_config = ConfigDict(from_attributes=True)
