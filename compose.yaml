@@ -64,6 +64,8 @@ services:
     build:
       context: .
       dockerfile: docker/frontend.Dockerfile
+    env_file:               
+      - frontend/.env        
     volumes:
       # ホットリロード用にホスト側のディレクトリをマウント (ホストの編集が即コンテナに反映される)
       - ${HOST_DIR}/frontend:/opt/frontend

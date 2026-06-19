@@ -1,0 +1,26 @@
+import Link from "next/link";
+
+export default function PublicLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    // min-h-screen flex flex-col + flex-1 でヘッダーを除いた高さを children に確保
+    // min-h-screen: `min-height: 100vh` 要素の高さを最低でも画面(ビューポート：ユーザーがブラウザで今見ている表示領域)いっぱいにする
+    // flex: `display: flex` 子要素を横や縦に整列させる
+    // flex-col: `flex-direction: column` 子要素を縦に整列させる
+    <div className="min-h-screen flex flex-col">
+      <header className="border-b">
+        <div className="flex h-12 items-center px-4">
+          {/* ロゴクリックで Home に戻る Web 慣例 (未ログイン中は proxy で /login に戻る) */}
+          <Link href="/" className="text-lg font-bold">
+            Web Tutorial v2
+          </Link>
+        </div>
+      </header>
+      {/* flex-1: 残りのスペースを全て埋める */}
+      <div className="flex-1">{children}</div>
+    </div>
+  );
+}
