@@ -1,59 +1,43 @@
 import structlog
+
+logger = structlog.get_logger()
+
 from app import auth
 from app.config import env
-from app.model import Item, Role, RoleType, User  # <- RoleType, Item を追加
-from app.permissions import (  # <- check_resource_ownership, has_role を追加
+from app.model import Item, Role, RoleType, User
+from app.permissions import (
     PermissionType,
     check_resource_ownership,
     has_role,
     require_permissions,
 )
-from app.schemas import (  # <- ItemCreate, ItemRead, ItemUpdate を追加
+from app.schemas import (
     ItemCreate,
     ItemRead,
     ItemUpdate,
+    RoleRead,
     UserCreate,
-    UserLogin,  # UserLogin を追加
+    UserLogin,
     UserRead,
     UserUpdate,
 )
 from app.session import get_session
-from fastapi import (
-    APIRouter,
-    Depends,
-    HTTPException,
-    Response,  # Responseを追加
-    status,
-)
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-
-logger = structlog.get_logger()
-
 
 router = APIRouter()
 
 
-@router.post(
-    "/users/",
-    response_model=UserRead,
-    # 作成時は 201 (REST の慣習)。 デフォルトは 200
-    status_code=status.HTTP_201_CREATED,
-)
+@router.post("/users/", response_model=UserRead, status_code=status.HTTP_201_CREATED)
 def create_user(
     data: UserCreate,
-    # Depends(get_session): FastAPI の依存性注入。
-    # リクエストのたびに get_session() が呼ばれて セッションが渡され、 レスポンス返却後に自動でクローズされる。
-    # I/Oと密結合するインスタンスは関数の外でnewして引数で渡すのがベストプラクティス。(動作確認やテストがしやすくなる)
     session: Session = Depends(get_session),
     _: User = Depends(require_permissions([PermissionType.USER_CREATE])),
 ) -> User:
-    # ユーザー名の重複チェック (Chapter 3 で学んだ SQLAlchemy 2.x の SELECT 構文)
-    # session.execute(...): クエリの実行。実行結果を返す。
+    # ユーザー名の重複チェック
     existing = session.execute(
-        # select(User).where(...): クエリの組み立て
         select(User).where(User.username == data.username)
-        # .scalar_one_or_none(): 実行結果から単一の値を取得 (無ければ None, 2件以上で例外)
     ).scalar_one_or_none()
     if existing is not None:
         raise HTTPException(
@@ -82,11 +66,7 @@ def create_user(
     )
     session.add(user)
     session.commit()
-    # commit 後に user を DB から再読み込み。
-    # id, created, updated など、DB側で自動的に決まる値がモデルインスタンスに反映される
     session.refresh(user)
-    # response_model=UserRead により、 SQLAlchemy のモデルを return しても FastAPI が UserRead に変換して返す
-
     # ビジネスイベントのログ
     logger.info("user_created", user_id=user.id, username=user.username)
     return user
@@ -109,21 +89,28 @@ def read_user(
 
 @router.get("/users/", response_model=list[UserRead])
 def read_users(
-    # クエリパラメータとして受け取り、 デフォルト値あり
     skip: int = 0,
     limit: int = 100,
     session: Session = Depends(get_session),
     _: User = Depends(require_permissions([PermissionType.USER_READ])),
 ) -> list[User]:
     users = (
-        session.execute(
-            select(User).offset(skip).limit(limit).order_by(User.id)
-            # .scalars().all(): ヒットしたレコードを全件取得
-        )
+        session.execute(select(User).offset(skip).limit(limit).order_by(User.id))
         .scalars()
         .all()
     )
     return list(users)
+
+
+@router.get("/roles/", response_model=list[RoleRead])
+def read_roles(
+    session: Session = Depends(get_session),
+    # ロール情報は管理者向けなので USER_READ 権限を要求する
+    _: User = Depends(require_permissions([PermissionType.USER_READ])),
+) -> list[Role]:
+    """ロール一覧を返す。ユーザー作成・編集の役割選択肢として使う。"""
+    roles = session.execute(select(Role).order_by(Role.id)).scalars().all()
+    return list(roles)
 
 
 @router.patch("/users/{user_id}", response_model=UserRead)
@@ -140,7 +127,6 @@ def update_user(
             detail=f"User not found (id={user_id})",
         )
 
-    # UserUpdate のフィールドはすべて Optional なので、 指定されたフィールドだけを更新する
     if data.password is not None:
         user.hashed_password = auth.hash_password(data.password)
     if data.avatar_url is not None:
@@ -157,7 +143,6 @@ def update_user(
                     detail=f"Role not found (id={role_id})",
                 )
             roles.append(role)
-        # 多対多リレーションを丸ごと差し替え。 SQLAlchemy が中間テーブル user_roles の差分を計算して自動で INSERT / DELETE してくれる
         user.roles = roles
 
     session.add(user)
@@ -166,20 +151,18 @@ def update_user(
     return user
 
 
-# status_code=204 No Content: 削除成功時はボディなしが REST の慣習
 @router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_user(
     user_id: int,
     session: Session = Depends(get_session),
     _: User = Depends(require_permissions([PermissionType.USER_DELETE])),
-) -> None:  # None: レスポンスボディが無いので戻り値も None
+) -> None:
     user = session.execute(select(User).where(User.id == user_id)).scalar_one_or_none()
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"User not found (id={user_id})",
         )
-    # User モデルの cascade="all, delete-orphan" 設定により、 紐づく Items も自動削除される
     session.delete(user)
     session.commit()
 
@@ -204,18 +187,17 @@ def login(
     # JWT を生成
     token = auth.create_access_token(user.username)
 
-    # Cookie にトークンをセット (ブラウザ用)。
+    # Cookie にセット (ブラウザ用)
     response.set_cookie(
         key="access_token",
         value=token,
-        httponly=True,  # JS の document.cookie からアクセス不可 (XSS 対策)
-        samesite="lax",  # 異なるサイトからの POST では Cookie を送らない (CSRF 対策)
-        secure=env.cookie_secure,  # 開発環境(HTTP)では False、 本番(HTTPS)では True
-        max_age=env.token_expire_minutes
-        * 60,  # Cookie 有効期限 (秒)。 JWT 自体の exp と揃える
+        httponly=True,  # JS からアクセス不可 (XSS 対策)
+        samesite="lax",  # CSRF 対策 (異なるサイトからの POST ではCookieを送らない)
+        secure=env.cookie_secure,  # 本番は True (HTTPS でのみCookieを送信する)
+        max_age=env.token_expire_minutes * 60,  # 秒単位
     )
 
-    # レスポンスボディでもトークンを返す。 (Authorization: Bearer で送りたい場面があるため)
+    # レスポンスボディにも返す (API クライアント / curl 用)
     return {"access_token": token, "token_type": "bearer"}
 
 
@@ -228,14 +210,15 @@ def logout(response: Response):
 
 @router.get("/me", response_model=UserRead)
 def read_me(
-    # Depends(auth.get_current_user) : 認証済みユーザーを取得し、 UserRead 形式で返す。
     current_user: User = Depends(auth.get_current_user),
 ) -> User:
     """ログイン中のユーザー自身の情報を返す"""
     return current_user
 
 
-# 所有者チェック不要 (作成するのは必ず自分のアイテム)
+# === Item CRUD ===
+
+
 @router.post("/items/", response_model=ItemRead, status_code=status.HTTP_201_CREATED)
 def create_item(
     data: ItemCreate,
@@ -261,7 +244,6 @@ def read_items(
     """ログインユーザーのアイテム一覧を取得する。
     SYSTEM_ADMIN は全ユーザーのアイテムを取得できる。
     """
-    # SYSTEM_ADMIN なら全件、 一般ユーザーは自分のアイテムだけ WHERE 絞り込み
     query = select(Item)
     if not has_role(current_user, RoleType.SYSTEM_ADMIN):
         # 一般ユーザーは自分のアイテムのみ
@@ -327,7 +309,6 @@ def delete_item(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Item not found"
         )
-    # permissions.py に定義したヘルパーで所有者チェック。 ロジックが 1 箇所に集約されている
     check_resource_ownership(owner_id=item.user_id, current_user=current_user)
     session.delete(item)
     session.commit()

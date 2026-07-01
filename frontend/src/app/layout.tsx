@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Inter, Noto_Sans_JP, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import { Providers } from "./providers"; 
+import { Toaster } from "@/components/ui/sonner"; 
 
 const inter = Inter({
   subsets: ["latin"],
@@ -33,7 +35,12 @@ export default function RootLayout({
       lang="ja"
       className={`${inter.variable} ${notoSansJP.variable} ${geistMono.variable}`}
     >
-      <body>{children}</body>
+      <body>
+        {/* TanStack Query のキャッシュをアプリ全体で共有 */}
+        <Providers>{children}</Providers>  {/* <- 追加 */}
+        {/* トーストの表示先。アプリのどこから toast(...) を呼んでもここに出る */}
+        <Toaster />  {/* <- 追加 */}
+      </body>
     </html>
   );
 }

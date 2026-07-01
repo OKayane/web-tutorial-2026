@@ -1,0 +1,15 @@
+{
+  "cookies": [
+    {
+      "name": "access_token",
+      "value": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJzeXNfYWRtaW4iLCJleHAiOjE3ODI5MTkxMDN9.ItTgdIFMxJ9fw80k548fPt9kPPV1hL8Nt7ylhr9auQI",
+      "domain": "proxy",
+      "path": "/",
+      "expires": 1782919103.013548,
+      "httpOnly": true,
+      "secure": false,
+      "sameSite": "Lax"
+    }
+  ],
+  "origins": []
+}

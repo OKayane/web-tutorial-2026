@@ -80,6 +80,8 @@ services:
   proxy:
     container_name: web-tutorial-v2-proxy-${HOST_USER}
     image: nginx:1.27-alpine
+    ports:
+      - "8080:8080"
     volumes:
       # 振り分け設定 (/ -> frontend, /api/ -> backend)。 次の手順で作成する
       - ${HOST_DIR}/docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
