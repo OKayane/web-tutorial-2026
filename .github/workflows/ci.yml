@@ -193,7 +193,7 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
       # まずローカルに load してスキャンする（この時点では push しない）
       - name: Build image (load for scan)
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@v7.2.0
         with:
           context: .
           file: ${{ matrix.dockerfile }}
@@ -213,7 +213,7 @@ jobs:
       # main への push のときだけ GHCR に push する（キャッシュ済みなので高速）
       - name: Push to GHCR (main only)
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@v7.2.0
         with:
           context: .
           file: ${{ matrix.dockerfile }}
